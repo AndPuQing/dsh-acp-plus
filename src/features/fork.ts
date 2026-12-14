@@ -17,8 +17,7 @@
  * @module dsh-acp-plus/features/fork
  */
 
-import { SessionLogOffset, type SessionEvent, type SessionSeq } from '@deepseek-ai/dsh-session'
-import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
+import { buildForkSeed, SessionLogOffset, type SessionEvent, type SessionSeq } from '@deepseek-ai/dsh-session'
 
 /** A child session's copied history and the exact inherited prefix length. */
 export interface ForkPrefix {
