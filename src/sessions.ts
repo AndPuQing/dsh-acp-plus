@@ -48,9 +48,18 @@ import {
   promptCommandLine,
 } from './features/commands.ts'
 import { DEFAULT_MODE_ID, PLAN_MODE_ID, sessionModeState, setSessionMode } from './features/modes.ts'
+import {
+  PERMISSION_CONFIG_ID,
+  permissionConfigOption,
+  setPermissionPreset,
+} from './features/permission-presets.ts'
+import { sessionInfoUpdate } from './features/session-info.ts'
 import { mountAcpMcpServers } from './mcp.ts'
 import { AcpPlusModelControl } from './model-control.ts'
 import { assistantUpdates, toolCallUpdate, toolResultUpdate } from './updates.ts'
+// Type-only: declaration-merges `session/title` and `permission/preset` events.
+import type {} from '@deepseek-ai/dsh-session-title'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 
 /** The subagent lifecycle used without depending on the subagent package. */
 interface SubagentDrain {
@@ -166,6 +175,8 @@ export class AcpPlusSession {
   private closing: Promise<void> | undefined
   /** Current slash-command execution, aborted by session cancellation or close. */
   private commandAbort: AbortController | undefined
+  /** Pending coalesced config-option refresh after permission events. */
+  private configOptionTimer: ReturnType<typeof setTimeout> | undefined
   /** Model-supplied arguments of in-flight tool calls, for escalation checks. */
   private readonly toolCalls = new Map<string, { name: string; arguments: unknown }>()
   /** Client-declared additional workspace roots, canonical and deduplicated. */
@@ -262,9 +273,11 @@ export class AcpPlusSession {
    * @param signal - optional request cancellation.
    * @returns every advertised configuration option.
    */
-  configOptions(signal?: AbortSignal): Promise<SessionConfigOption[]> {
+  async configOptions(signal?: AbortSignal): Promise<SessionConfigOption[]> {
     this.assertActive()
-    return this.modelControl.options(signal)
+    const options = await this.modelControl.options(signal)
+    const permission = permissionConfigOption(this.ctx, this.agent.session)
+    return permission === undefined ? options : [...options, permission]
   }
 
   /**
@@ -274,9 +287,52 @@ export class AcpPlusSession {
    * @param signal - optional request cancellation.
    * @returns the complete resulting option state.
    */
-  setConfig(configId: string, value: unknown, signal?: AbortSignal): Promise<SessionConfigOption[]> {
+  async setConfig(configId: string, value: unknown, signal?: AbortSignal): Promise<SessionConfigOption[]> {
     this.assertActive()
-    return this.modelControl.set(configId, value, signal)
+    if (configId === PERMISSION_CONFIG_ID) {
+      setPermissionPreset(this.ctx, this.agent.session, value)
+      return this.configOptions(signal)
+    }
+    const options = await this.modelControl.set(configId, value, signal)
+    const permission = permissionConfigOption(this.ctx, this.agent.session)
+    return permission === undefined ? options : [...options, permission]
+  }
+
+  /**
+   * Publish the current session title and activity metadata when a title exists.
+   * @remarks Used after resume, load, and fork, where the persisted history may
+   * already carry a title the client has not seen on this connection.
+   */
+  publishSessionInfo(): void {
+    if (this.closing !== undefined) return
+    const update = sessionInfoUpdate(this.ctx, this.agent.session)
+    if (update === undefined) return
+    this.enqueue(() => this.notify({ sessionId: this.agent.session.id, update }))
+  }
+
+  /**
+   * Refresh and publish config options after a permission-side change.
+   * Coalesces the per-knob events of one preset switch into a single update.
+   */
+  publishConfigOptions(): void {
+    if (this.closing !== undefined) return
+    if (this.configOptionTimer !== undefined) return
+    this.configOptionTimer = setTimeout(() => {
+      this.configOptionTimer = undefined
+      if (this.closing !== undefined) return
+      void this.configOptions()
+        .then((configOptions) => {
+          if (this.closing !== undefined) return
+          this.enqueue(() => this.notify({
+            sessionId: this.agent.session.id,
+            update: { sessionUpdate: 'config_option_update', configOptions },
+          }))
+        })
+        .catch((error: unknown) => {
+          this.ctx.logger.warn(`acp-plus: config-option update failed: ${errorChain(error)}`)
+        })
+    }, 0)
+    this.configOptionTimer.unref?.()
   }
 
   /** Publish the current command list to this session's client. */
@@ -521,6 +577,17 @@ export class AcpPlusSession {
             currentModeId: event.data.active ? PLAN_MODE_ID : DEFAULT_MODE_ID,
           },
         }))
+      } else if (event.type === 'session/title') {
+        const update = sessionInfoUpdate(this.ctx, session, event.data.title)
+        if (update !== undefined) {
+          this.enqueue(() => this.notify({ sessionId: this.agent.session.id, update }))
+        }
+      } else if (
+        event.type === 'permission/preset'
+        || event.type === 'sandbox/mode'
+        || event.type === 'approval/policy'
+      ) {
+        this.publishConfigOptions()
       }
     } finally {
       const inflight = this.inflight
@@ -600,6 +667,10 @@ export class AcpPlusSession {
     if (this.closing !== undefined) return this.closing
     this.closing = (async () => {
       const failures: unknown[] = []
+      if (this.configOptionTimer !== undefined) {
+        clearTimeout(this.configOptionTimer)
+        this.configOptionTimer = undefined
+      }
       const inflight = this.inflight
       this.commandAbort?.abort(new Error(detail))
       this.cancelPrompt(detail)

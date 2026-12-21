@@ -15,7 +15,9 @@
     personaPrefix: >-
       You are a coding agent powered by the {{model}} model.
 
-# The transport owns stdout and there is no browser to serve titles to.
+# Deterministic fallback titles still reach ACP clients (session/list and
+# session_info_update). The auxiliary LLM titler stays off so a stdio session
+# never spends an extra model request just to name itself.
 - id: session-title-llm
   disabled: true
 

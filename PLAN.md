@@ -36,6 +36,8 @@ presentation 数据塞进 wire；提供 DSH 专属协议扩展（客户端只应
 | M7 | steering 扩展 | `_session/steering` 中途注入（zeron / org adapters） | ✅ 已落地并测试 |
 | M8 | fork 会话 | `session/fork`：从最近已完成回合分叉出可恢复子会话 | ✅ 已落地并测试 |
 | M9 | plan 更新 | `todos` projection → ACP `plan`（live + load） | ✅ 已落地并测试 |
+| M10 | 会话元数据 | `title` / `sessionListMetadata` projection → `session/list` + `session_info_update` | ✅ 已落地并测试 |
+| M11 | 权限预设选项 | `permissionPresets` catalog → ACP `permission_preset` config option | ✅ 已落地并测试 |
 
 依赖顺序：M0 → M1 必须完成才动 M2+（否则增量无法与基线区分）。M3/M4/M5 相互独立，
 可并行。
@@ -392,6 +394,42 @@ SDK 1.4.0 已提供实验性的 `session/fork`（`methods.agent.session.fork`）
 
 ---
 
+### M10 — 会话元数据（增量）
+
+**范围**：`features/session-info.ts`。`session/list` 的每一行携带 `title` 与
+`updatedAt`；`session_info_update` 在 `session/title` 事件落库时推送，并在
+`session/resume`、`session/load`、`session/fork` 之后重发已保存的标题。数据来自
+harness 的 `title` 与 `sessionListMetadata` projection：live 读
+`sessionProjections.getProjections`，cold 读持久化投影缓存
+（`getProjectionsFromCache`，必要时接受低版本格式只取 `title`）；缺少投影服务或
+缓存行时退化为仅 `createdAt` 的 `updatedAt`，无标题不发送更新以保持与原生一致。
+
+**验收**：首个 prompt 生成 fallback 标题后收到 `session_info_update`；关闭后
+`session/list` 仍带标题与 `updatedAt`；resume 后重新收到保存的标题；无 title
+service 的部署不发送额外更新且列表仍带 `updatedAt`。
+
+**测试**：`tests/session-info.test.ts`。
+
+---
+
+### M11 — 权限预设选项（增量）
+
+**范围**：`features/permission-presets.ts`。当组合挂载 `permissionPresets` 时，
+把进程级预设目录投影为 ACP 标准 `select` config option（id
+`permission_preset`，category `_permission`）；`session/set_config_option` 经
+`permissionPresets.set(session, name)` 写入 sandbox mode 与 approval policy。
+`permissions` projection 的 `onChanged` 与 `permission-presets/catalog-changed`
+驱动 `config_option_update`。无服务时不广告该选项；`custom` 当前值以不可选之外
+的展示选项注入，保持 `currentValue` 始终在 options 中。
+
+**验收**：new session 的 configOptions 含预设目录与当前值；切换后 response 与
+projection 都更新且写入 harness 状态；外部 `/permission` 或服务调用变更会推送
+`config_option_update`；未知预设映射为 invalid params；无服务时不出现选项。
+
+**测试**：`tests/permission-presets.test.ts`。
+
+---
+
 ## 3. 缺口 → 机制 映射
 
 | ACP 能力 | 接的机制 | 里程碑 |
@@ -409,6 +447,8 @@ SDK 1.4.0 已提供实验性的 `session/fork`（`methods.agent.session.fork`）
 | 图片 prompt | `ctx.attachments` + `resolveModelInfo(...).inputModalities` | M1 |
 | 默认模型回落 | `ctx.agentDefaultModel`（Web Models 页的同一服务） | M6（D10） |
 | `_session/steering` 中途注入 | `agent.steer()`（next-step 邮箱）+ in-flight prompt 判定 | M7（D11） |
+| 会话标题 / `updatedAt` | `title` / `sessionListMetadata` projection（live 或缓存）→ `session/list` + `session_info_update` | M10 ✅ |
+| 权限预设 | `ctx.permissionPresets` catalog/set → ACP `permission_preset` config option | M11 ✅ |
 
 ---
 
@@ -420,7 +460,7 @@ SDK 1.4.0 已提供实验性的 `session/fork`（`methods.agent.session.fork`）
 | bridge 单测 | `tests/bridge.test.ts` | 官方 SDK + 内存流 + mock `LlmAdapter`，不联网 | ✅ |
 | 协议等价 | `tests/parity.test.ts` | 同一输入下本项目与原生 `session/update` 序列相等 | ✅ 6 个场景（握手/文本/max-tokens/工具链/取消/错误） |
 | keyless e2e | `tests/e2e/` | 真启动 profile，用官方 SDK 客户端驱动 | 待办（M6 前） |
-| 快照 | 录制回放 | 非平凡协议可见变更必须加场景（对应仓库 `docs/testing.md` 的规则） | ✅ M2 回放由 `tests/session-load.test.ts` 的跨 harness 重放锁定；M3–M9 各有专项测试 |
+| 快照 | 录制回放 | 非平凡协议可见变更必须加场景（对应仓库 `docs/testing.md` 的规则） | ✅ M2 回放由 `tests/session-load.test.ts` 的跨 harness 重放锁定；M3–M11 各有专项测试 |
 
 运行：`node scripts/run-tests.mjs`（测试由 esbuild 打包后交给 `node --test`；
 直接 import `../src/*.ts`，用 tsconfig `paths` 指向 sibling harness checkout）。

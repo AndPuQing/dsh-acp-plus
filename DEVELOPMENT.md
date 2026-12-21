@@ -83,6 +83,8 @@ Breaking one of these breaks the bridge in ways that are hard to diagnose.
 | `src/features/additional-directories.ts` | Increment: native rejects `additionalDirectories` |
 | `src/features/commands.ts`, `modes.ts`, `elicitation.ts` | Increment: commands, modes, elicitation |
 | `src/features/steering.ts` | Increment: `_session/steering` mid-turn injection |
+| `src/features/session-info.ts` | Increment: title / `updatedAt` metadata and `session_info_update` |
+| `src/features/permission-presets.ts` | Increment: permission preset catalog as an ACP config option |
 
 `tests/parity.test.ts` drives both bridges over the same scripted input and
 compares the committed `session/update` sequences.
@@ -107,6 +109,10 @@ Milestones and decisions are tracked in [PLAN.md](./PLAN.md). Current state:
 - M7 — `_session/steering` mid-turn injection.
 - M8 — `session/fork` from the latest completed turn (opt-in).
 - M9 — todo-backed ACP `plan` updates, live and after load.
+- M10 — projection-backed session title / `updatedAt` metadata on `session/list`
+  plus `session_info_update` on title events and after resume/load/fork.
+- M11 — permission presets advertised as a `permission_preset` config option,
+  with `config_option_update` on changes from other surfaces.
 
 ## Development commands
 

@@ -75,7 +75,12 @@ import {
 import { answerWithElicitation, type AcpElicitationHost } from './features/elicitation.ts'
 import { forkPrefix } from './features/fork.ts'
 import { AcpPlusSessionModeError } from './features/modes.ts'
+import {
+  AcpPlusPermissionConfigError,
+  subscribePermissionChanges,
+} from './features/permission-presets.ts'
 import { sessionPlan, subscribeTodoPlans } from './features/plan.ts'
+import { sessionMetadata } from './features/session-info.ts'
 import { readSessionEvents, replaySession } from './features/session-load.ts'
 import {
   parseSteeringRequest,
@@ -266,6 +271,16 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
     if (record?.ownsSession(session) === true) record.publishUpdate(update)
   })
 
+  // Permission preset changes from any path (`/permission`, config option, or
+  // a policy knob write) republish the complete config-option state; catalog
+  // additions and removals refresh every live session.
+  subscribePermissionChanges(ctx, (session) => {
+    const record = sessions.get(session.header.id)
+    if (record?.ownsSession(session) === true) record.publishConfigOptions()
+  }, () => {
+    for (const record of sessions.values()) record.publishConfigOptions()
+  })
+
   ctx.on('session/event', (session, event) => {
     const record = sessions.get(session.header.id)
     if (record?.ownsSession(session) === true) record.onSessionEvent(session, event)
@@ -389,6 +404,7 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
         assertOpen()
         await attachWorkspace(record.agent.session, params.cwd)
         publishCommandsAfterResponse(record)
+        record.publishSessionInfo()
         return { sessionId, configOptions, ...modesOption(record) }
       } catch (error: unknown) {
         sessions.delete(sessionId)
@@ -421,7 +437,12 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
         if (params.cwd !== undefined && params.cwd !== null && !await sameDirectory(header.cwd, params.cwd)) {
           return undefined
         }
-        return { sessionId: header.id, cwd: header.cwd, createdAt: header.createdAt }
+        return {
+          sessionId: header.id,
+          cwd: header.cwd,
+          createdAt: header.createdAt,
+          ...sessionMetadata(ctx, header),
+        }
       }))
       const entries = filtered
         .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
@@ -432,7 +453,12 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
       const page = remaining.slice(0, spec.sessionListPageSize)
       const next = remaining.length > page.length ? page.at(-1) : undefined
       return {
-        sessions: page.map(({ sessionId, cwd }) => ({ sessionId, cwd })),
+        sessions: page.map(({ sessionId, cwd, title, updatedAt }) => ({
+          sessionId,
+          cwd,
+          ...title === undefined ? {} : { title },
+          updatedAt,
+        })),
         ...next === undefined ? {} : { nextCursor: encodeSessionListCursor(next) },
       }
     },
@@ -482,6 +508,7 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
         sessions.set(sessionId, record)
         try {
           publishCommandsAfterResponse(record)
+          record.publishSessionInfo()
           return { configOptions: await record.configOptions(signal), ...modesOption(record) }
         } catch (error: unknown) {
           sessions.delete(sessionId)
@@ -553,6 +580,7 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
         sessions.set(sessionId, record)
         try {
           publishCommandsAfterResponse(record)
+          record.publishSessionInfo()
           return { configOptions: await record.configOptions(signal), ...modesOption(record) }
         } catch (error: unknown) {
           sessions.delete(sessionId)
@@ -623,6 +651,7 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
         assertOpen()
         await attachWorkspace(record.agent.session, params.cwd)
         publishCommandsAfterResponse(record)
+        record.publishSessionInfo()
         return { sessionId, configOptions: await record.configOptions(signal), ...modesOption(record) }
       } catch (error: unknown) {
         sessions.delete(sessionId)
@@ -652,7 +681,9 @@ export function apply(ctx: Context, config: AcpPlusConfig): void {
       try {
         return { configOptions: await record.setConfig(params.configId, params.value, signal) }
       } catch (error: unknown) {
-        if (error instanceof AcpPlusModelConfigError) throw invalidParams(error.message)
+        if (error instanceof AcpPlusModelConfigError || error instanceof AcpPlusPermissionConfigError) {
+          throw invalidParams(error.message)
+        }
         throw error
       }
     },

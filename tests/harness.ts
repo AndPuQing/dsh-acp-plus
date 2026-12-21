@@ -51,9 +51,13 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import * as NativeAcp from '@deepseek-ai/dsh-acp'
 import type { AcpConfig as NativeAcpConfig } from '@deepseek-ai/dsh-acp'
+import PermissionPresetService from '@deepseek-ai/dsh-permission-presets'
 import PlanModeController from '@deepseek-ai/dsh-plan-mode'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
+import SessionProjectionCache from '@deepseek-ai/dsh-session-projection-cache'
+import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
+import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import * as ToolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
@@ -287,6 +291,14 @@ export async function makeBridgeHarness(options: {
   commands?: boolean
   /** Mount the plan-mode controller for session-mode tests. */
   planMode?: boolean
+  /** Mount the real session-title service so prompts produce durable titles. */
+  sessionTitle?: boolean
+  /** Mount permission presets over a fake confining shell executor. */
+  permissionPresets?: boolean
+  /** Mount the persisted projection cache (with the storage stack) for cold metadata reads. */
+  projectionCache?: boolean
+  /** Mount the session-query service (search disabled) for list metadata projections. */
+  sessionQuery?: boolean
   /** Mount the user-question service and its model-facing tool. */
   userQuestions?: boolean
   /** Mount the storage stack and dsh's workspace registry for grouping tests. */
@@ -316,10 +328,22 @@ export async function makeBridgeHarness(options: {
     { name: JsonlSessionPersistence.name, apply: JsonlSessionPersistence.apply },
     { root: persistenceRoot, compression: 'none' },
   )
-  if (options.workspaces === true || options.workspaceStorage === true) {
+  const usesStorage = options.workspaces === true
+    || options.workspaceStorage === true
+    || options.projectionCache === true
+  if (usesStorage) {
     await ctx.plugin(Storage)
     await ctx.plugin(StorageJson as unknown as Parameters<Context['plugin']>[0], { root: join(persistenceRoot, 'storages') })
     await ctx.plugin(StorageDomain as unknown as Parameters<Context['plugin']>[0], { backend: 'json' })
+  }
+  if (options.projectionCache === true) {
+    await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 200, writeIntervalMs: 5000 })
+  }
+  if (options.sessionQuery === true) {
+    await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:', openAt: 'never' })
+  }
+  if (options.sessionTitle === true) {
+    await ctx.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 })
   }
   if (options.workspaces === true) {
     await ctx.plugin(WorkspaceRegistry)
@@ -328,8 +352,10 @@ export async function makeBridgeHarness(options: {
   if (options.sandboxMode !== undefined) {
     await ctx.plugin(SandboxPolicyService, { mode: options.sandboxMode, workspaceRoot: process.cwd() })
   }
-  if (options.filesystemTools === true) {
+  if (options.filesystemTools === true || options.permissionPresets === true) {
     await ctx.plugin(ApprovalService)
+  }
+  if (options.filesystemTools === true) {
     await ctx.plugin(SandboxedFileSystem, {})
     // tool-fs injects the directory owner; it must see the confining backend as `fs`.
     await ctx.plugin(WorkingDirectory)
@@ -337,6 +363,15 @@ export async function makeBridgeHarness(options: {
   }
   if (options.commands === true) await ctx.plugin(CommandRuntime)
   if (options.planMode === true) await ctx.plugin(PlanModeController, { section: 'Plan mode is active.' })
+  if (options.permissionPresets === true) {
+    ctx.provide('shell', {
+      sandboxMode: 'workspace-write',
+      resolve() { throw new Error('permission tests do not execute shell commands') },
+      run() { throw new Error('permission tests do not execute shell commands') },
+      start() { throw new Error('permission tests do not execute shell commands') },
+    } as never)
+    await ctx.plugin(PermissionPresetService, {})
+  }
   if (options.userQuestions === true) {
     await ctx.plugin(UserQuestionService)
     await ctx.plugin(ToolAskUser as unknown as Parameters<Context['plugin']>[0])

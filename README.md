@@ -7,8 +7,8 @@ packaged as an out-of-tree Cordis plugin and profile bundle.
 It serves the standard ACP v1 surface and adds the capabilities the shipped
 automation-only `@deepseek-ai/dsh-acp` bridge deliberately omits — transcript
 replay, session forking, extra workspace roots, slash commands, plan mode, todo
-plan updates, form elicitation, and mid-turn steering — without changing the
-harness core.
+plan updates, form elicitation, permission presets, session titles, and
+mid-turn steering — without changing the harness core.
 
 ```sh
 dsh --profile acp-plus
@@ -39,6 +39,19 @@ dsh --profile acp-plus
 - **Plan updates** — when the deployment mounts the todo tool, its `todos`
   projection is mirrored onto standard ACP `plan` updates, live during a turn
   and once after `session/load`; absent that tool, the bridge stays silent.
+- **Session metadata** — `session/list` rows carry the saved `title` and
+  `updatedAt`, and `session_info_update` announces titles as they land (live,
+  and once after `session/load` or `session/resume`). Metadata comes from DSH's
+  `title` / `sessionListMetadata` projections (live registry, persisted
+  projection cache for cold rows); a deployment without them still lists
+  sessions with their creation time.
+- **Permission presets** — when the composition mounts `permissionPresets`
+  (`@deepseek-ai/dsh-base` does), its catalog is advertised as the
+  `permission_preset` select config option (extension category `_permission`).
+  Selecting a preset through `session/set_config_option` writes the harness's
+  sandbox-mode and approval-policy knobs; changes from `/permission` or any
+  other surface republish `config_option_update`. The option is omitted when
+  no preset service is mounted.
 - **Default-model fallback** — with no provider/model in its own config, the
   bridge follows the composition's `agent-default-model` (the same default the
   dsh Web Models page writes).
@@ -139,6 +152,12 @@ writes — so a deployment configures its model once and every entry point
 follows. Provider routes (`llm-pi-ai` providers) and the default model can be
 shared across profiles by putting them in `$DSH_HOME/cordis.patch.yml`.
 
+Session config options also include the permission preset selector when the
+composition mounts `permissionPresets`: its option id is `permission_preset`
+and its category is `_permission`. A client that does not know that category
+can still render it as an ordinary select; switching presets goes through the
+standard `session/set_config_option` method.
+
 Note that a DSH patch replaces the whole `config` object of the row it targets:
 overriding the `acp-plus` row requires restating `sessionListPageSize`,
 `enableSessionLoad`, `enableSessionFork`, and `enableAdditionalDirectories`.
@@ -163,6 +182,8 @@ keeps its protocol semantics and extends them:
 | Commands, modes | no | yes |
 | ACP `plan` updates (from the todo tool) | no | yes |
 | Form elicitation | no | yes |
+| Permission presets as config option | no | yes (when `permissionPresets` is mounted) |
+| Session title / `updatedAt` (`session/list`, `session_info_update`) | no | yes (projection-backed) |
 | `_session/steering` | no | yes |
 | `session/delete` | no | no — no delete API upstream |
 

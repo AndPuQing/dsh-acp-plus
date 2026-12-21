@@ -29,6 +29,8 @@
 | `directories.test.ts` | M3 | 授权/去重/物理身份/上限与 containment 单测（`processPath` + dev/ino）；能力广告与接受；resume/load 重校验；真实 `write` 工具 e2e：根内 escalation 自动放行并落盘、根外与 read-only 仍向客户端请求 | ✅ |
 | `fork.test.ts` | M8 | 完整回合后 fork 出可恢复子会话；live 中途 fork 只继承已完成前缀；无回合/subagent/cwd 不匹配拒绝；历史 `parentSession` 允许；未开启不广告 | ✅ |
 | `plan.test.ts` | M9 | `todos` → 整体 `plan` 映射；真实注册表上的 live 与 load 发布；其它 projection 键被过滤；无注册表静默 | ✅ |
+| `session-info.test.ts` | M10 | 首个 prompt 后 `session_info_update`；冷列表 `title`/`updatedAt`；resume 重发标题；无 title service 时无额外更新 | ✅ |
+| `permission-presets.test.ts` | M11 | `permission_preset` 选项广告与切换；外部变更 `config_option_update`；未知预设 invalid params；无服务时省略 | ✅ |
 
 `tests/stubs/` 只服务于打包：测试图里的可选/原生依赖（MCP transport、
 `node-addon-system/flock`）在这里换成最小替身。`flock` 替身在进程内用
@@ -38,6 +40,10 @@ write-lease 排斥仍然真实可测。生产 bundle 不受这些替身影响。
 `makeBridgeHarness({ sandboxMode })` 可挂 `@deepseek-ai/dsh-sandbox-policy`；
 `{ filesystemTools: true }` 再挂真实 `fs-sandbox` + `tool-fs` + `user-approval`，
 用于验证 M3 的 escalation 自动预批准（`toolCallResponse()` 脚本一次工具调用）。
+`{ sessionTitle: true }` 挂真实 session-title 服务；`{ permissionPresets: true }`
+挂真实 permission-presets 服务（带假 shell + approval）；`{ projectionCache: true }`
+挂存储栈与持久化投影缓存；`{ sessionQuery: true }` 挂 `openAt: never` 的
+session-query 服务；这些支撑 M10/M11 的元数据与权限测试。
 `{ bridge: 'native' }` 改挂原生 `@deepseek-ai/dsh-acp`，供 parity 对照。
 投影测试使用 testkit 已挂载的真实 `SessionProjectionRegistry`：`plan.test.ts`
 注册一个测试专用的 `todos` 单元，由真实的 `session/event` 驱动 `onChanged`，
